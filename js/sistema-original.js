@@ -27825,6 +27825,7 @@ ${errorPromo?.message || errorPromo}`, 'Promociones');
       // Un equipo nuevo, sin Inventario ni movimientos operativos, empieza en la guía.
       // En cuanto haya registros reales, conserva el inicio habitual en Ventas.
       if (usuarioPuedeModulo('modo-uso') && await sistemaNuevoSinRegistrosParaInicioMacroxel()) return 'modo-uso';
+      if (window.MACROXEL_WEB_MIRROR === true) return 'dashboard';
       if (esAdminDatosUsuario(datos)) return 'ventas';
       if (usuarioPuedeModulo('ventas')) return 'ventas';
       const primero = Array.from(document.querySelectorAll('.nav-btn[data-module]')).find(btn => !btn.classList.contains('nav-oculto-permiso') && !btn.classList.contains('nav-oculto-conexion') && !btn.classList.contains('nav-oculto-config'));
@@ -28067,9 +28068,10 @@ ${errorPromo?.message || errorPromo}`, 'Promociones');
         const usuario = document.getElementById('login-usuario')?.value || '';
         const password = document.getElementById('login-password')?.value || '';
         cargarUsuariosSistema();
-        const encontrado = buscarUsuarioCredenciales(usuario, password);
+        const accesoEspejo = await window.MXMirrorLogin?.(usuario, password);
+        const encontrado = accesoEspejo ? {nombre:'Visor autorizado',usuario:String(usuario).trim(),rol:'ADMINISTRADOR',modulos:modulosAdminSistema(),estado:'ACTIVO'} : null;
         if (!encontrado) {
-          if (err) err.textContent = 'USUARIO O CONTRASEÑA INCORRECTOS, O USUARIO INACTIVO.';
+          if (err) err.textContent = window.MXMirrorError || 'USUARIO O CONTRASEÑA INCORRECTOS, O USUARIO INACTIVO.';
           document.getElementById('login-password')?.focus();
           if (btn) { btn.disabled = false; btn.textContent = textoBtn; }
           return;
