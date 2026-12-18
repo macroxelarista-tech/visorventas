@@ -40,7 +40,9 @@ function localData(){return Object.fromEntries(Array.from({length:localStorage.l
 function saveStore(){return Promise.resolve(ok({verified:true,readOnly:true}))}
 const activeId=()=>identity().id;
 function baseURL(value){let u=new URL(String(value||'').trim());if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.port||!/^\/$/.test(u.pathname)||!(/\.firebaseio\.com$|\.firebasedatabase\.app$/.test(u.hostname)))throw Error('URL de servicio no válida.');return u.origin;}
-async function licenseRequest(p){try{let url=baseURL(localStorage.getItem(LIC));if(p.path!==`licenses/${activeId()}`)return fail('Ruta de licencia no autorizada');const method=String(p.method||'GET');if(p.scope==='license-read'&&method==='GET'||p.scope==='license-pending'&&method==='PUT'&&p.body?.active===false&&p.body?.pendingActivation===true&&p.body?.deviceId===activeId()){let res=await fetch(url+'/'+p.path+'.json',{method,headers:method==='PUT'?{'Content-Type':'application/json','if-match':'null_etag'}:{},body:method==='PUT'?JSON.stringify(p.body):undefined,signal:AbortSignal.timeout(12000)});let data=await res.json();return {ok:res.ok,status:res.status,data,error:res.ok?'':String(data?.error||res.status)}}return fail('Acción de licencia no autorizada')}catch(e){return {ok:false,status:0,error:e.message}}}
+let licenseDiagnostic='';
+function showLicenseDiagnostic(message){licenseDiagnostic=message;const el=document.getElementById('mx-license-diagnostic');if(el){el.hidden=!message;el.textContent=message;}}
+async function licenseRequest(p){try{let url;try{url=baseURL(localStorage.getItem(LIC))}catch(e){showLicenseDiagnostic('Configura la URL del servicio de activación antes de ingresar.');throw e;}if(p.path!==`licenses/${activeId()}`)return fail('Ruta de licencia no autorizada');const method=String(p.method||'GET');if(p.scope==='license-read'&&method==='GET'||p.scope==='license-pending'&&method==='PUT'&&p.body?.active===false&&p.body?.pendingActivation===true&&p.body?.deviceId===activeId()){let res=await fetch(url+'/'+p.path+'.json',{method,headers:method==='PUT'?{'Content-Type':'application/json','if-match':'null_etag'}:{},body:method==='PUT'?JSON.stringify(p.body):undefined,signal:AbortSignal.timeout(12000)});let data=await res.json();if(res.ok)showLicenseDiagnostic('');else if([401,403].includes(res.status))showLicenseDiagnostic('Licencias: acceso rechazado (HTTP '+res.status+'). Verifica la URL del servicio de activación y sus permisos; no es un error del usuario ni del correo de vinculación.');else if(res.status!==412)showLicenseDiagnostic('Licencias: el servicio respondió HTTP '+res.status+'. Verifica la conexión y la configuración.');return {ok:res.ok,status:res.status,data,error:res.ok?'':String(data?.error||res.status)}}return fail('Acción de licencia no autorizada')}catch(e){if(!licenseDiagnostic)showLicenseDiagnostic('No se pudo conectar con el servicio de licencias. Comprueba la URL y el acceso a Internet.');return {ok:false,status:0,error:e.message}}}
 async function bootstrap(p){if(p.deviceId!==activeId())return fail('ID incorrecto');let path='licenses/'+p.deviceId;let r=await licenseRequest({scope:'license-read',method:'GET',path});if(!r.ok)return r;if(r.data)return ok({existente:true,licencia:r.data,pendiente:r.data.pendingActivation===true});let w=await licenseRequest({scope:'license-pending',method:'PUT',path,body:p.solicitud});if(w.status===412){r=await licenseRequest({scope:'license-read',method:'GET',path});return r.ok?ok({existente:true,licencia:r.data}):r}return w.ok?ok({creada:true,pendiente:true,licencia:p.solicitud}):w;}
 function dl(name,data,type='application/json'){const u=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),30000)}
 function choose(){return new Promise(resolve=>{let i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=()=>resolve(i.files[0]||null);i.oncancel=()=>resolve(null);i.click()})}
@@ -88,30 +90,41 @@ function connectionPanel({button,title,description,fields,read,save,saveLabel}){
  const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancelar';cancel.style.cssText='min-height:42px;padding:9px 15px;border:1px solid #b9c9d6;background:#f1f5f9;color:#23445b;border-radius:8px;font:700 13px Arial;cursor:pointer';
  const submit=document.createElement('button');submit.type='submit';submit.textContent=saveLabel;submit.style.cssText='min-height:42px;padding:9px 17px;border:1px solid #126448;background:#147a52;color:white;border-radius:8px;font:700 13px Arial;cursor:pointer';
  actions.append(cancel,submit);form.append(error,actions);dialog.append(form);document.body.append(dialog);
- function close(){dialog.close();button.focus()}
+ function close(){for(const input of Object.values(inputs))if(input.type==='password')input.value='';dialog.close();button.focus()}
  // Cancelar conserva el borrador solo en memoria, sin cambiar la conexión guardada.
  cancel.addEventListener('click',close);
  dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
  form.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();error.textContent='';try{
-  const values=Object.fromEntries(Object.entries(inputs).map(([k,input])=>[k,input.value.trim()]));
+  const values=Object.fromEntries(Object.entries(inputs).map(([k,input])=>[k,input.type==='password'?input.value:input.value.trim()]));
   save(values);dirty=false;close();
  }catch(e){error.textContent=e.message||'No se pudo guardar la configuración.'}});
  button.onclick=()=>{if(dialog.open)return;if(!dirty){const values=read();for(const [k,input] of Object.entries(inputs))input.value=values[k]||''}error.textContent='';dialog.showModal();Object.values(inputs)[0]?.focus()};
 }
+// Las credenciales de Firebase son independientes del usuario local del visor.
+// La contraseña no se guarda en almacenamiento, configuraciones ni respaldos.
+let mirrorCredentials=null;
+let mirrorConnectionButton=null;
 function mirrorButton(){
- const field=document.getElementById('login-usuario');if(field){field.placeholder='Correo autorizado';field.type='email';field.autocomplete='username';const label=field.previousElementSibling;if(label?.tagName==='LABEL'){label.textContent='Correo autorizado';label.htmlFor=field.id}}
+ const field=document.getElementById('login-usuario');if(field){field.placeholder='Usuario del visor (ej. admin)';field.type='text';field.autocomplete='username';const label=field.previousElementSibling;if(label?.tagName==='LABEL'){label.textContent='Usuario';label.htmlFor=field.id}if(field.value.includes('@'))field.value='';}
+ const pass=document.getElementById('login-password');if(pass){pass.placeholder='Contraseña del usuario del visor';pass.type='password'}
  const box=document.createElement('div');box.style.cssText='margin:8px 0;font-size:12px;text-align:center';
  const btn=document.createElement('button');btn.type='button';btn.className='btn secondary';btn.textContent='Vincular visor al sistema principal';btn.style.cssText='width:100%;font-size:12px';
- const hint=document.createElement('p');hint.textContent='Consulta de solo lectura. Usa el correo y contraseña autorizados del principal.';
+ const hint=document.createElement('p');hint.textContent='Consulta de solo lectura. Vincula el principal con su correo y contraseña de Firebase; aquí entra con el usuario del visor.';mirrorConnectionButton=btn;
  box.append(btn,hint);document.getElementById('login-form')?.append(box);
- connectionPanel({button:btn,title:'Vincular sistema principal',description:'Copia los datos de conexión de tu sistema principal. Puedes cambiar de pestaña para buscarlos sin perder lo que ya escribiste.',fields:[
+ connectionPanel({button:btn,title:'Vincular sistema principal',description:'Ingresa los datos de conexión y acceso de Firebase. Puedes cambiar de pestaña sin perder lo que estás escribiendo.',fields:[
   {key:'firebaseUrl',label:'URL operativa del sistema principal',type:'url',placeholder:'https://tu-proyecto.firebaseio.com',note:'Usa la URL de Realtime Database del sistema principal.'},
-  {key:'apiKey',label:'Clave de conexión (API Key)',placeholder:'Pega la API Key del mismo proyecto',note:'Debe corresponder a la misma base de datos.'}
- ],read:mirrorConfig,saveLabel:'Guardar vinculación',save:values=>{
+  {key:'apiKey',label:'Clave de conexión (API Key)',placeholder:'Pega la API Key del mismo proyecto',note:'Debe corresponder a la misma base de datos.'},
+  {key:'firebaseEmail',label:'Correo autorizado en Firebase',type:'email',placeholder:'correo@ejemplo.com',note:'Usa el correo autorizado para leer el espejo del principal.'},
+  {key:'firebasePassword',label:'Contraseña de Firebase',type:'password',placeholder:'Contraseña del correo autorizado',note:'Se mantiene solo durante esta apertura; no se guarda en el navegador.'}
+ ],read:()=>({...mirrorConfig(),firebaseEmail:mirrorCredentials?.email||mirrorConfig().firebaseEmail||'',firebasePassword:''}),saveLabel:'Guardar vinculación',save:values=>{
   let firebaseUrl;try{firebaseUrl=baseURL(values.firebaseUrl)}catch{throw Error('Introduce una URL válida de Firebase Realtime Database (HTTPS).')}
   const apiKey=values.apiKey;if(!/^[A-Za-z0-9_-]{20,150}$/.test(apiKey))throw Error('La clave de conexión no es válida. Revisa la API Key.');
-  const c=mirrorConfig();localStorage.setItem(CFG,JSON.stringify({firebaseUrl,apiKey,channelId:firebaseUrl===c.firebaseUrl?c.channelId||'':''}));
-  hint.textContent='Conexión guardada. Inicia sesión con el correo autorizado.';
+  const email=values.firebaseEmail;
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error('Introduce el correo autorizado en Firebase.');
+  if(!values.firebasePassword)throw Error('Introduce la contraseña de Firebase.');
+  const c=mirrorConfig();localStorage.setItem(CFG,JSON.stringify({firebaseUrl,apiKey,firebaseEmail:email,channelId:firebaseUrl===c.firebaseUrl?c.channelId||'':''}));
+  mirrorCredentials={email,password:values.firebasePassword};
+  hint.textContent='Datos de vinculación guardados. Entra con el usuario del visor (admin); la conexión se verificará al iniciar sesión.';
  }});
  const status=document.createElement('div');status.id='mx-mirror-status';status.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:9999;color:white;background:#92400e;padding:5px 12px;text-align:center;font:12px Arial;pointer-events:none';document.body.append(status);
  setMirrorStatus('Solo consulta · inicia sesión');
@@ -151,15 +164,21 @@ async function readSnapshot(){
  state.tables=nextTables;state.catalogs={initialized:true,...webCatalogosPublicados()};chunkCache=nextCache;lastStoreHash=m.storeHash;lastDomHash=m.domHash;WEB.lastRemoteRevision=m.revision;WEB.linked=true;refreshUI(changed);setMirrorStatus('Datos disponibles · '+new Date(m.updatedAt).toLocaleString('es-MX'),true);return ok({revision:m.revision,readOnly:true});
 }
 async function pullMirror(){if(!auth||!WEB.storeId)return fail('Inicia sesión para consultar el principal.');if(pullTask)return pullTask;pullTask=readSnapshot().catch(e=>{setMirrorStatus(e.message,false);if([401,403].includes(e.status)&&session){auth=null;clearInterval(pollTimer);location.reload()}return fail(e.message)}).finally(()=>{pullTask=null});return pullTask}
-window.MXMirrorLogin=async(email,password)=>{
- window.MXMirrorError='';try{const c=mirrorConfig();if(!c.firebaseUrl||!c.apiKey)throw Error('Primero presiona Vincular visor al sistema principal.');const base=baseURL(c.firebaseUrl),apiKey=String(c.apiKey);
+window.MXMirrorLogin=async(usuario,claveLocal)=>{
+ window.MXMirrorError='';try{
+ const local=typeof window.buscarUsuarioCredenciales==='function'?window.buscarUsuarioCredenciales(usuario,claveLocal):null;
+ // Los datos de usuarios del principal no se publican al visor. Solo se usa
+ // el administrador local existente, sin enviar sus credenciales a Firebase.
+ if(!local||String(local.usuario).trim().toLowerCase()!=='admin'||String(local.rol).toUpperCase()!=='ADMINISTRADOR')throw Error('Usuario o contraseña del administrador local del visor incorrectos.');
+ const c=mirrorConfig();if(!c.firebaseUrl||!c.apiKey||!mirrorCredentials){mirrorConnectionButton?.focus();throw Error('Abre Vincular visor al sistema principal y completa el correo y contraseña de Firebase para esta apertura.');}
+ const {email,password}=mirrorCredentials;const base=baseURL(c.firebaseUrl),apiKey=String(c.apiKey);
  const d=await jsonFetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(apiKey),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true})});
  if(!d.idToken||!d.refreshToken||!d.localId)throw Error('El servicio no confirmó el acceso.');auth={uid:d.localId,idToken:d.idToken,refreshToken:d.refreshToken,apiKey,base,expires:Date.now()+Number(d.expiresIn||3600)*1000};
  let channel='';try{const x=await readPath('_uid_'+auth.uid,['meta']);if(x?.purpose==='channel-discovery'&&validChannel(x.storeId))channel=x.storeId}catch(e){if(e.status===401||e.status===403)throw e}
  if(!channel&&validChannel(c.channelId))channel=c.channelId;
  if(!channel)throw Error('El principal aún no publicó el canal de este usuario. En el Equipo 1 usa Sincronizar / Publicar Espejo Web con este mismo acceso.');
- WEB.storeId=channel;WEB.lastRemoteRevision='';chunkCache.clear();const result=await pullMirror();if(!result.ok)throw Error(result.error);WEB.linked=true;clearInterval(pollTimer);pollTimer=setInterval(()=>{if(!document.hidden)pullMirror()},5000);return true;
- }catch(e){auth=null;WEB.linked=false;clearInterval(pollTimer);window.MXMirrorError=/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(e.message)?'Correo o contraseña incorrectos.':e.message;setMirrorStatus(window.MXMirrorError,false);return false}
+ WEB.storeId=channel;WEB.lastRemoteRevision='';chunkCache.clear();const result=await pullMirror();if(!result.ok)throw Error(result.error);WEB.linked=true;mirrorCredentials=null;clearInterval(pollTimer);pollTimer=setInterval(()=>{if(!document.hidden)pullMirror()},5000);return true;
+ }catch(e){auth=null;WEB.linked=false;clearInterval(pollTimer);window.MXMirrorError=/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(e.message)?'Correo o contraseña de Firebase incorrectos. Revisa los datos en Vincular visor al sistema principal.':e.message;setMirrorStatus(window.MXMirrorError,false);return false}
 };
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&auth)pullMirror()});window.addEventListener('online',()=>{if(auth)pullMirror()});
 
@@ -329,7 +348,8 @@ function webKardexRows(payload={}){
 window.macroxelIPC=Object.freeze({sendSync:sync,invoke:(ch,p)=>Promise.resolve().then(()=>invoke(ch,p)).catch(e=>fail(e.message)),send(ch,p){if(ch==='macroxel-store-save')saveStore(p)},on(){return ()=>{}}});
 function licenseButton(){
  const el=document.createElement('button');el.type='button';el.className='btn secondary';el.textContent=localStorage.getItem(LIC)?'Cambiar servicio de activación web':'Configurar activación web';el.style.cssText='font-size:11px;margin-top:5px;width:100%';document.getElementById('login-license')?.after(el);
- connectionPanel({button:el,title:'Servicio de activación web',description:'Configura la URL del servicio de activación autorizada por el propietario. Puedes consultar otra pestaña sin cerrar este panel.',fields:[{key:'url',label:'URL del servicio de activación',type:'url',placeholder:'https://tu-proyecto.firebaseio.com'}],read:()=>({url:localStorage.getItem(LIC)||''}),saveLabel:'Guardar activación',save:values=>{
+ const detail=document.createElement('small');detail.id='mx-license-diagnostic';detail.style.cssText='color:#9f1239;font:12px/1.4 Arial;display:block;overflow-wrap:anywhere;text-align:left';el.after(detail);showLicenseDiagnostic(licenseDiagnostic);
+ connectionPanel({button:el,title:'Servicio de activación web',description:'Configura la URL del servicio de licencias autorizada por el propietario. Es independiente de la URL operativa y del correo de Firebase de Vincular visor.',fields:[{key:'url',label:'URL del servicio de activación',type:'url',placeholder:'https://tu-proyecto.firebaseio.com'}],read:()=>({url:localStorage.getItem(LIC)||''}),saveLabel:'Guardar activación',save:values=>{
   let url;try{url=baseURL(values.url)}catch{throw Error('Introduce una URL válida de Firebase Realtime Database (HTTPS).')}
   if(url===localStorage.getItem(LIC))return;localPut(LIC,url);location.reload();
  }});
