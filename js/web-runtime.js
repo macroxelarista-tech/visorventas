@@ -62,13 +62,57 @@ function mirrorConfig(){let c={};try{c=JSON.parse(localStorage.getItem(CFG)||'{}
 function validChannel(v){return typeof v==='string'&&v.length>0&&v.length<=160&&!/[.#$\[\]\/\x00-\x1f\x7f]/.test(v)}
 async function loadPublishedConfig(){try{const r=await fetch(new URL('macroxel-config.json',location.href),{cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)return;const c=await r.json();if(c.unlinked||c.source!=='Macroxel FarmaControl')return;publishedConfig={firebaseUrl:baseURL(c.firebaseUrl||c.firebaseDatabaseUrl),channelId:String(c.channelId||c.tiendaId||c.storeId||''),apiKey:String(c.apiKey||c.firebaseApiKey||'')};}catch{}}
 function setMirrorStatus(msg,active=false){WEB.statusText=msg;WEB.connectedToPrincipal=active;const el=document.getElementById('mx-mirror-status');if(el){el.textContent='ESPEJO WEB · '+msg;el.style.background=active?'#166534':'#92400e'}const x=document.getElementById('firebase-connection-indicator');if(x){x.classList.toggle('is-connected',active);x.classList.toggle('is-disconnected',!active);x.title=msg;x.dataset.connected=active?'1':'0'}}
+// Paneles HTML de configuración: no usan prompt ni se cierran al perder el foco.
+function connectionPanel({button,title,description,fields,read,save,saveLabel}){
+ const dialog=document.createElement('dialog');
+ dialog.setAttribute('aria-label',title);
+ dialog.style.cssText='box-sizing:border-box;width:min(510px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow:auto;border:1px solid #cbd5e1;border-radius:16px;padding:0;background:#fff;color:#16334b;box-shadow:0 24px 90px #071c38aa;font:14px/1.5 Arial,sans-serif;text-align:left';
+ const style=document.createElement('style');
+ style.textContent='dialog.mx-connection-panel::backdrop{background:rgba(5,20,38,.72)}dialog.mx-connection-panel input:focus{outline:2px solid #1679a7;outline-offset:2px}';
+ dialog.className='mx-connection-panel';dialog.append(style);
+ const form=document.createElement('form');form.noValidate=true;form.autocomplete='off';form.style.cssText='margin:0;padding:22px;display:grid;gap:15px';
+ const h=document.createElement('h2');h.textContent=title;h.style.cssText='font-size:21px;line-height:1.2;margin:0;color:#123b5c;font-weight:800';
+ const p=document.createElement('p');p.textContent=description;p.style.cssText='margin:0;color:#475569;font-size:13px;line-height:1.55';
+ form.append(h,p);
+ const inputs={};let dirty=false;
+ for(const f of fields){
+  const label=document.createElement('label');label.style.cssText='display:grid;gap:6px;color:#23445b;font-weight:700;font-size:13px;margin:0';
+  const caption=document.createElement('span');caption.textContent=f.label;
+  const input=document.createElement('input');input.type=f.type||'text';input.required=true;input.autocomplete='off';input.spellcheck=false;input.setAttribute('autocapitalize','none');input.setAttribute('data-preservar-minusculas','1');input.placeholder=f.placeholder||'';input.style.cssText='width:100%;box-sizing:border-box;min-height:44px;border:1px solid #bac9d6;border-radius:8px;padding:10px 12px;background:#f8fafc;color:#132d44;font:16px Arial,sans-serif;text-transform:none;outline-offset:2px';
+  input.addEventListener('input',()=>{dirty=true;error.textContent='';});inputs[f.key]=input;label.append(caption,input);
+  if(f.note){const help=document.createElement('small');help.textContent=f.note;help.style.cssText='font-size:12px;font-weight:400;color:#526578';label.append(help)}
+  form.append(label);
+ }
+ const error=document.createElement('div');error.setAttribute('role','alert');error.style.cssText='color:#b91c1c;font-size:13px;min-height:0;overflow-wrap:anywhere';
+ const actions=document.createElement('div');actions.style.cssText='display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:2px';
+ const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancelar';cancel.style.cssText='min-height:42px;padding:9px 15px;border:1px solid #b9c9d6;background:#f1f5f9;color:#23445b;border-radius:8px;font:700 13px Arial;cursor:pointer';
+ const submit=document.createElement('button');submit.type='submit';submit.textContent=saveLabel;submit.style.cssText='min-height:42px;padding:9px 17px;border:1px solid #126448;background:#147a52;color:white;border-radius:8px;font:700 13px Arial;cursor:pointer';
+ actions.append(cancel,submit);form.append(error,actions);dialog.append(form);document.body.append(dialog);
+ function close(){dialog.close();button.focus()}
+ // Cancelar conserva el borrador solo en memoria, sin cambiar la conexión guardada.
+ cancel.addEventListener('click',close);
+ dialog.addEventListener('cancel',e=>{e.preventDefault();close()});
+ form.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();error.textContent='';try{
+  const values=Object.fromEntries(Object.entries(inputs).map(([k,input])=>[k,input.value.trim()]));
+  save(values);dirty=false;close();
+ }catch(e){error.textContent=e.message||'No se pudo guardar la configuración.'}});
+ button.onclick=()=>{if(dialog.open)return;if(!dirty){const values=read();for(const [k,input] of Object.entries(inputs))input.value=values[k]||''}error.textContent='';dialog.showModal();Object.values(inputs)[0]?.focus()};
+}
 function mirrorButton(){
- const field=document.getElementById('login-usuario');if(field){field.placeholder='Correo autorizado del sistema principal';field.type='email';field.autocomplete='username';}
+ const field=document.getElementById('login-usuario');if(field){field.placeholder='Correo autorizado';field.type='email';field.autocomplete='username';const label=field.previousElementSibling;if(label?.tagName==='LABEL'){label.textContent='Correo autorizado';label.htmlFor=field.id}}
  const box=document.createElement('div');box.style.cssText='margin:8px 0;font-size:12px;text-align:center';
  const btn=document.createElement('button');btn.type='button';btn.className='btn secondary';btn.textContent='Vincular visor al sistema principal';btn.style.cssText='width:100%;font-size:12px';
  const hint=document.createElement('p');hint.textContent='Consulta de solo lectura. Usa el correo y contraseña autorizados del principal.';
  box.append(btn,hint);document.getElementById('login-form')?.append(box);
- btn.onclick=()=>{const c=mirrorConfig(),u=prompt('URL operativa del sistema principal:',c.firebaseUrl||'');if(u===null)return;try{const firebaseUrl=baseURL(u);const apiKey=prompt('Clave de conexión (API Key) del mismo sistema:',firebaseUrl===c.firebaseUrl?c.apiKey||'':'');if(apiKey===null)return;if(!/^[A-Za-z0-9_-]{20,150}$/.test(apiKey.trim()))throw Error('La clave de conexión no es válida.');localStorage.setItem(CFG,JSON.stringify({firebaseUrl,apiKey:apiKey.trim(),channelId:firebaseUrl===c.firebaseUrl?c.channelId||'':''}));hint.textContent='Conexión guardada. Inicia sesión con el acceso autorizado.';}catch(e){hint.textContent=e.message}};
+ connectionPanel({button:btn,title:'Vincular sistema principal',description:'Copia los datos de conexión de tu sistema principal. Puedes cambiar de pestaña para buscarlos sin perder lo que ya escribiste.',fields:[
+  {key:'firebaseUrl',label:'URL operativa del sistema principal',type:'url',placeholder:'https://tu-proyecto.firebaseio.com',note:'Usa la URL de Realtime Database del sistema principal.'},
+  {key:'apiKey',label:'Clave de conexión (API Key)',placeholder:'Pega la API Key del mismo proyecto',note:'Debe corresponder a la misma base de datos.'}
+ ],read:mirrorConfig,saveLabel:'Guardar vinculación',save:values=>{
+  let firebaseUrl;try{firebaseUrl=baseURL(values.firebaseUrl)}catch{throw Error('Introduce una URL válida de Firebase Realtime Database (HTTPS).')}
+  const apiKey=values.apiKey;if(!/^[A-Za-z0-9_-]{20,150}$/.test(apiKey))throw Error('La clave de conexión no es válida. Revisa la API Key.');
+  const c=mirrorConfig();localStorage.setItem(CFG,JSON.stringify({firebaseUrl,apiKey,channelId:firebaseUrl===c.firebaseUrl?c.channelId||'':''}));
+  hint.textContent='Conexión guardada. Inicia sesión con el correo autorizado.';
+ }});
  const status=document.createElement('div');status.id='mx-mirror-status';status.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:9999;color:white;background:#92400e;padding:5px 12px;text-align:center;font:12px Arial;pointer-events:none';document.body.append(status);
  setMirrorStatus('Solo consulta · inicia sesión');
 }
@@ -283,7 +327,13 @@ function webKardexRows(payload={}){
   }
 
 window.macroxelIPC=Object.freeze({sendSync:sync,invoke:(ch,p)=>Promise.resolve().then(()=>invoke(ch,p)).catch(e=>fail(e.message)),send(ch,p){if(ch==='macroxel-store-save')saveStore(p)},on(){return ()=>{}}});
-function licenseButton(){let el=document.createElement('button');el.type='button';el.className='btn secondary';el.textContent='Configurar activación web';el.style.cssText='font-size:11px;margin-top:5px;width:100%';let anchor=document.getElementById('login-license');anchor?.after(el);if(localStorage.getItem(LIC))el.textContent='Cambiar servicio de activación web';el.onclick=()=>{let v=prompt('URL del servicio de activación (configuración del propietario):',localStorage.getItem(LIC)||'');if(v===null)return;try{localPut(LIC,baseURL(v));location.reload()}catch(e){alert(e.message)}};}
+function licenseButton(){
+ const el=document.createElement('button');el.type='button';el.className='btn secondary';el.textContent=localStorage.getItem(LIC)?'Cambiar servicio de activación web':'Configurar activación web';el.style.cssText='font-size:11px;margin-top:5px;width:100%';document.getElementById('login-license')?.after(el);
+ connectionPanel({button:el,title:'Servicio de activación web',description:'Configura la URL del servicio de activación autorizada por el propietario. Puedes consultar otra pestaña sin cerrar este panel.',fields:[{key:'url',label:'URL del servicio de activación',type:'url',placeholder:'https://tu-proyecto.firebaseio.com'}],read:()=>({url:localStorage.getItem(LIC)||''}),saveLabel:'Guardar activación',save:values=>{
+  let url;try{url=baseURL(values.url)}catch{throw Error('Introduce una URL válida de Firebase Realtime Database (HTTPS).')}
+  if(url===localStorage.getItem(LIC))return;localPut(LIC,url);location.reload();
+ }});
+}
 function fatal(msg){const el=document.createElement('div');el.style.cssText='position:fixed;inset:auto 16px 16px;z-index:2147483647;padding:16px;background:#fff0ef;border:1px solid #a00;color:#900;font:14px Arial';el.textContent=msg;document.body.appendChild(el)}
 function loadScript(src){return new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.async=false;s.onload=resolve;s.onerror=()=>reject(Error('No se pudo cargar '+src));document.body.appendChild(s)})}
 window.MXWebStart=async function(scripts){try{if(!navigator.locks)throw Error('Use un navegador Chromium actualizado (Edge o Chrome).');let granted=await new Promise(resolve=>{navigator.locks.request('macroxel-pdv-web-exclusive',{ifAvailable:true},lock=>{resolve(!!lock);if(lock)return new Promise(()=>{})}).catch(()=>resolve(false))});if(!granted)throw Error('Macroxel ya está abierto en otra pestaña.');locked=true;identity();window.__mxWebHasDomSnapshot=false;await loadPublishedConfig();for(const src of scripts)await loadScript(src);licenseButton();mirrorButton();if(!localStorage.getItem(LIC)){document.getElementById('login-license')?.setAttribute('title','Configura el servicio de activación web');}if(typeof window.macroxelElectron?.bootstrapLicencia!=='function'||typeof window.macroxelLocalDB?.query!=='function')throw Error('No se cargó la interfaz completa.');document.documentElement.dataset.mxWebReady='1';}catch(e){fatal('No se pudo iniciar Macroxel web: '+e.message);console.error(e)}};
